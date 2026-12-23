@@ -188,6 +188,9 @@ select:focus { outline: none; border-color: #4c8dff; }
         <span>길이 <b id="lDur">0.00s</b></span>
         <span>끝 <b id="lEnd">0.00s</b></span>
       </div>
+      <div style="margin-top:10px">
+        <button class="btn ghost wide" id="btnSegPlay">구간 미리보기</button>
+      </div>
 
       <div style="margin-top:16px">
         <label class="f"><span>크롭 비율</span>
@@ -1346,6 +1349,7 @@ $('btnSaveAs').addEventListener('click', function () {
 function setBusy(on) {
   st.busy = on;
   $('btnMake').disabled = on;
+  $('btnSegPlay').disabled = on;
   $('btnGif').disabled = on;
   $('btnVid').disabled = on;
   $('btnWebp').disabled = on || !WEBP_OK;
@@ -1384,6 +1388,7 @@ function openFile(f) {
     showErr('동영상 파일이 아닙니다.'); return;
   }
   stopPreview();
+  stopSeg(true);
   showErr('');
   $('resultCard').hidden = true;
   $('outActions').hidden = true;
@@ -1440,11 +1445,13 @@ function renderMeta() {
 /* ---------- 구간 슬라이더 ---------- */
 var rs = $('rStart'), re = $('rEnd');
 rs.addEventListener('input', function () {
+  stopSeg(true);
   st.start = clamp(+rs.value, 0, st.end - 0.1);
   rs.value = st.start;
   renderTrim(); seek(st.start);
 });
 re.addEventListener('input', function () {
+  stopSeg(true);
   st.end = clamp(+re.value, st.start + 0.1, st.dur);
   re.value = st.end;
   renderTrim(); seek(st.end);
@@ -1460,6 +1467,43 @@ function renderTrim() {
   $('lDur').textContent = fmtT(st.end - st.start);
   renderEst(); stale(true);
 }
+
+/* ---------- 구간 미리보기 (프레임 추출 전, 원본 영상을 선택 구간만 반복 재생) ---------- */
+var segOn = false, segRaf = 0;
+function segRate() {
+  /* 브라우저마다 playbackRate 허용 범위가 달라 범위 밖이면 예외가 난다 */
+  try { video.playbackRate = +$('selSpeed').value || 1; } catch (e) { video.playbackRate = 1; }
+}
+function segTick() {
+  if (!segOn) return;
+  if (video.currentTime >= st.end - 0.02 || video.currentTime < st.start - 0.05 || video.ended) {
+    video.currentTime = st.start;
+    if (video.paused) { var p = video.play(); if (p && p.catch) p.catch(function () { }); }
+  }
+  segRaf = requestAnimationFrame(segTick);
+}
+function startSeg() {
+  if (st.busy || !st.dur) return;
+  segOn = true;
+  $('btnSegPlay').textContent = '미리보기 정지';
+  video.muted = true;
+  segRate();
+  video.currentTime = st.start;
+  var p = video.play();
+  if (p && p.catch) p.catch(function () { stopSeg(); });
+  segRaf = requestAnimationFrame(segTick);
+}
+function stopSeg(noSeek) {
+  if (!segOn) return;
+  segOn = false;
+  cancelAnimationFrame(segRaf);
+  video.pause();
+  video.playbackRate = 1;
+  $('btnSegPlay').textContent = '구간 미리보기';
+  if (!noSeek) seek(st.start);
+}
+$('btnSegPlay').addEventListener('click', function () { if (segOn) stopSeg(); else startSeg(); });
+$('selSpeed').addEventListener('change', function () { if (segOn) segRate(); });
 
 var seekBusy = false, seekWant = null;
 function seek(t) {
@@ -1784,6 +1828,7 @@ async function make() {
   var btn = $('btnMake');
   /* 추출 중에는 저장을 막는다. 이전 결과가 화면에 남아 있으면 저장 버튼을
      누를 수 있고, 그러면 절반만 채워진 프레임으로 인코딩된다. */
+  stopSeg(true);
   setBusy(true);
   stopPreview();
   clearFrameCache();
@@ -2417,6 +2462,7 @@ return {
   /* 호스트에서 다시 열 때 이전 결과 흔적을 지운다 */
   reset: function () {
     stopPreview();
+    stopSeg(true);
     clearFrameCache();
     st.frames = []; st.cache = {}; lastOut = null;
     if (st.url) { URL.revokeObjectURL(st.url); st.url = null; }
@@ -2426,7 +2472,7 @@ return {
     showErr('');
     $('outNote').textContent = '';
   },
-  stopPreview: stopPreview
+  stopPreview: function () { stopPreview(); stopSeg(true); }
 };
 }
 
