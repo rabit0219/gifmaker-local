@@ -38,6 +38,10 @@ video { max-width: 100%; max-height: 320px; display: block; }
   box-shadow: 0 0 0 9999px rgba(0,0,0,.55); touch-action: none;
 }
 #cropBox.off { display: none; }
+/* 구간 미리보기 중에는 크롭 밖을 완전히 가려 결과와 같은 영역만 보여준다 */
+#stage.segplay #cropBox { box-shadow: 0 0 0 9999px #000; border-color: transparent; pointer-events: none; }
+#stage.segplay #cropBox::before, #stage.segplay #cropBox::after,
+#stage.segplay .hd, #stage.segplay .crop-info { display: none; }
 #cropBox::before, #cropBox::after {
   content: ''; position: absolute; pointer-events: none; opacity: .35;
   border-color: #fff; border-style: solid; border-width: 0;
@@ -328,6 +332,9 @@ select:focus { outline: none; border-color: #4c8dff; }
           <button class="btn ghost" id="btnSaveAs" hidden>위치 선택해 저장</button>
         </div>
         <p class="note" id="shareHint"></p>
+        <div style="margin-top:12px">
+          <button class="btn ghost wide" id="btnNext">이 영상으로 하나 더 만들기</button>
+        </div>
       </div>
 
       <p class="note" id="outNote"></p>
@@ -1283,6 +1290,7 @@ var lastOut = null;
 
 function offerResult(blob, name) {
   lastOut = { blob: blob, name: name };
+  st.clipSaved = true;
   $('outFile').innerHTML = '<span class="ok">✓</span> <b>' + escapeHtml(name) + '</b> · ' + fmtB(blob.size);
   $('outActions').hidden = false;
   var ext = name.split('.').pop().toLowerCase();
@@ -1399,6 +1407,7 @@ function openFile(f) {
   st.url = URL.createObjectURL(f);
   st.name = f.name.replace(/\.[^.]+$/, '');
   st.size = f.size;
+  st.clipNo = 1; st.clipSaved = false;
   video.src = st.url;
   video.load();
 }
@@ -1474,17 +1483,48 @@ function segRate() {
   /* 브라우저마다 playbackRate 허용 범위가 달라 범위 밖이면 예외가 난다 */
   try { video.playbackRate = +$('selSpeed').value || 1; } catch (e) { video.playbackRate = 1; }
 }
+var segDir = 1, segRevFrom = 0, segRevT0 = 0, segRevBusy = false;
+function segPlay() {
+  var p = video.play(); if (p && p.catch) p.catch(function () { });
+}
 function segTick() {
   if (!segOn) return;
-  if (video.currentTime >= st.end - 0.02 || video.currentTime < st.start - 0.05 || video.ended) {
-    video.currentTime = st.start;
-    if (video.paused) { var p = video.play(); if (p && p.catch) p.catch(function () { }); }
+  if (segDir === 1) {
+    if (video.currentTime >= st.end - 0.02 || video.ended) {
+      if (st.mode === 'boomerang') {
+        /* 영상은 거꾸로 재생이 안 돼서, 되감기 구간은 흐른 시간만큼 뒤로 seek 한다.
+           seek 이 느린 기기에서는 장면을 건너뛰지만 전체 길이는 맞는다. */
+        video.pause();
+        segDir = -1;
+        segRevFrom = Math.min(video.currentTime, st.end);
+        segRevT0 = performance.now();
+      } else {
+        video.currentTime = st.start;
+        if (video.paused) segPlay();
+      }
+    } else if (video.currentTime < st.start - 0.05) {
+      video.currentTime = st.start;
+    }
+  } else if (st.mode !== 'boomerang') {
+    segDir = 1; segPlay();
+  } else if (!segRevBusy) {
+    var rate = +$('selSpeed').value || 1;
+    var t = segRevFrom - (performance.now() - segRevT0) / 1000 * rate;
+    if (t <= st.start) {
+      segDir = 1;
+      video.currentTime = st.start;
+      segPlay();
+    } else {
+      segRevBusy = true;
+      seekTo(video, t).then(function () { segRevBusy = false; });
+    }
   }
   segRaf = requestAnimationFrame(segTick);
 }
 function startSeg() {
   if (st.busy || !st.dur) return;
-  segOn = true;
+  segOn = true; segDir = 1; segRevBusy = false;
+  $('stage').classList.add('segplay');
   $('btnSegPlay').textContent = '미리보기 정지';
   video.muted = true;
   segRate();
@@ -1497,6 +1537,7 @@ function stopSeg(noSeek) {
   if (!segOn) return;
   segOn = false;
   cancelAnimationFrame(segRaf);
+  $('stage').classList.remove('segplay');
   video.pause();
   video.playbackRate = 1;
   $('btnSegPlay').textContent = '구간 미리보기';
@@ -1825,6 +1866,9 @@ $('btnCancel').addEventListener('click', function () {
 
 async function make() {
   showErr('');
+  /* 앞 움짤을 파일로 낸 뒤에 다시 만들면 새 움짤이므로 파일명 번호를 올린다.
+     저장 없이 다시 만든 것은 같은 움짤을 고친 것으로 보고 번호를 유지한다. */
+  if (st.clipSaved) { st.clipNo = (st.clipNo || 1) + 1; st.clipSaved = false; }
   var btn = $('btnMake');
   /* 추출 중에는 저장을 막는다. 이전 결과가 화면에 남아 있으면 저장 버튼을
      누를 수 있고, 그러면 절반만 채워진 프레임으로 인코딩된다. */
@@ -2332,6 +2376,7 @@ async function exportGif() {
 function outName(ext) {
   var sp = $('selSpeed').value;
   return st.name +
+    (st.clipNo > 1 ? '_' + (st.clipNo < 10 ? '0' : '') + st.clipNo : '') +
     (st.cropMode !== 'off' ? '_crop' : '') +
     (sp !== '1' ? '_' + sp + 'x' : '') +
     (st.mode === 'boomerang' ? '_boomerang' : '') + '.' + ext;
@@ -2452,6 +2497,22 @@ window.addEventListener('beforeunload', function () { if (st.url) URL.revokeObje
 
 if (opts.compact) $('appHead').hidden = true;
 
+/* ---------- 같은 영상으로 하나 더 ---------- */
+function clearResult() {
+  stopPreview();
+  clearFrameCache();
+  st.frames = []; st.cache = {}; lastOut = null;
+  $('outActions').hidden = true;
+  $('resultCard').hidden = true;
+  $('outNote').textContent = '';
+  showErr('');
+}
+$('btnNext').addEventListener('click', function () {
+  if (st.busy) return;
+  clearResult();
+  $('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
 /* 호스트(갤러리)가 결과를 직접 받아쓰는 모드 */
 $('btnAttach').addEventListener('click', function () {
   if (!lastOut || !onAttach) return;
@@ -2460,17 +2521,12 @@ $('btnAttach').addEventListener('click', function () {
 
 return {
   /* 호스트에서 다시 열 때 이전 결과 흔적을 지운다 */
+  /* 불러온 영상과 구간·설정은 남긴다. 같은 영상에서 움짤을 이어서 만들 때
+     매번 파일을 다시 고르지 않게 하기 위해서다. */
   reset: function () {
-    stopPreview();
     stopSeg(true);
-    clearFrameCache();
-    st.frames = []; st.cache = {}; lastOut = null;
-    if (st.url) { URL.revokeObjectURL(st.url); st.url = null; }
-    $('outActions').hidden = true;
-    $('resultCard').hidden = true;
-    $('editor').hidden = true;
-    showErr('');
-    $('outNote').textContent = '';
+    clearResult();
+    if (!st.url) $('editor').hidden = true;
   },
   stopPreview: function () { stopPreview(); stopSeg(true); }
 };

@@ -38,6 +38,10 @@ video { max-width: 100%; max-height: 320px; display: block; }
   box-shadow: 0 0 0 9999px rgba(0,0,0,.55); touch-action: none;
 }
 #cropBox.off { display: none; }
+/* 구간 미리보기 중에는 크롭 밖을 완전히 가려 결과와 같은 영역만 보여준다 */
+#stage.segplay #cropBox { box-shadow: 0 0 0 9999px #000; border-color: transparent; pointer-events: none; }
+#stage.segplay #cropBox::before, #stage.segplay #cropBox::after,
+#stage.segplay .hd, #stage.segplay .crop-info { display: none; }
 #cropBox::before, #cropBox::after {
   content: ''; position: absolute; pointer-events: none; opacity: .35;
   border-color: #fff; border-style: solid; border-width: 0;
@@ -328,6 +332,9 @@ select:focus { outline: none; border-color: #4c8dff; }
           <button class="btn ghost" id="btnSaveAs" hidden>위치 선택해 저장</button>
         </div>
         <p class="note" id="shareHint"></p>
+        <div style="margin-top:12px">
+          <button class="btn ghost wide" id="btnNext">이 영상으로 하나 더 만들기</button>
+        </div>
       </div>
 
       <p class="note" id="outNote"></p>
