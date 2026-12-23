@@ -149,6 +149,21 @@ select:focus { outline: none; border-color: #4c8dff; }
 .done-file b { color: #e6e8ec; }
 .done-file .ok { color: #4ade80; margin-right: 5px; }
 .err { color: #ff6b6b; font-size: 12.5px; margin-top: 10px; }
+#segList { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#segList .chip { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+#segList .chip button {
+  background: none; border: 0; color: #a8b0bd; font: inherit; cursor: pointer;
+  padding: 6px 8px; margin: -6px -8px -6px 0;
+}
+.batch-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 0;
+  border-bottom: 1px solid #262a33; font-size: 13px; color: #a8b0bd;
+}
+.batch-row img { height: 56px; max-width: 90px; object-fit: contain; border-radius: 4px; background: #000; flex: 0 0 auto; }
+.batch-row .bn { flex: 1; min-width: 0; word-break: break-all; }
+.batch-row .bn b { color: #e6e8ec; display: block; }
+.batch-row .btn { flex: 0 0 auto; }
+.locked { pointer-events: none; opacity: .55; }
 </style>
 </head>
 <body>
@@ -168,7 +183,7 @@ select:focus { outline: none; border-color: #4c8dff; }
   </div>
 
   <div id="editor" hidden>
-    <div class="card">
+    <div class="card" id="cardTrim">
       <h2>1. 구간 &amp; 크롭</h2>
       <div class="vid-box">
         <div id="stage">
@@ -192,9 +207,11 @@ select:focus { outline: none; border-color: #4c8dff; }
         <span>길이 <b id="lDur">0.00s</b></span>
         <span>끝 <b id="lEnd">0.00s</b></span>
       </div>
-      <div style="margin-top:10px">
-        <button class="btn ghost wide" id="btnSegPlay">구간 미리보기</button>
+      <div style="margin-top:10px" class="row">
+        <button class="btn ghost" id="btnSegPlay">구간 미리보기</button>
+        <button class="btn ghost" id="btnSegAdd">구간 담기</button>
       </div>
+      <div id="segList" hidden></div>
 
       <div style="margin-top:16px">
         <label class="f"><span>크롭 비율</span>
@@ -218,7 +235,7 @@ select:focus { outline: none; border-color: #4c8dff; }
 
     <div class="card">
       <h2>2. 설정</h2>
-      <div class="grid">
+      <div class="grid" id="setGrid">
         <label class="f"><span>모드</span>
           <div class="seg" id="segMode">
             <button data-v="normal" class="on">일반</button>
@@ -287,6 +304,13 @@ select:focus { outline: none; border-color: #4c8dff; }
         <button class="btn" id="btnMake" style="flex:3">움짤 만들기</button>
         <button class="btn ghost" id="btnCancel" style="flex:1;min-width:100px" hidden>취소</button>
       </div>
+      <div id="batchBox" hidden style="margin-top:10px">
+        <div class="row">
+          <button class="btn ghost" id="btnBatchWebp">담은 구간 WebP로 한번에 만들기</button>
+          <button class="btn ghost" id="btnBatchGif">GIF로 한번에 만들기</button>
+        </div>
+        <p class="note" style="margin-top:8px">담은 구간마다 움짤을 하나씩 만듭니다. 구간과 크롭은 담을 때의 값을, 배속·크기·fps 같은 설정은 지금 값을 씁니다.</p>
+      </div>
       <div class="err" id="err" hidden></div>
     </div>
 
@@ -338,6 +362,17 @@ select:focus { outline: none; border-color: #4c8dff; }
       </div>
 
       <p class="note" id="outNote"></p>
+    </div>
+
+    <div class="card" id="batchCard" hidden>
+      <h2>3. 일괄 결과</h2>
+      <div id="batchList"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" id="btnBatchAttach" hidden>모두 게시물에 첨부</button>
+        <button class="btn" id="btnBatchShare" hidden>모두 앨범에 저장 · 공유</button>
+        <button class="btn ghost" id="btnBatchDl">모두 파일로 저장</button>
+      </div>
+      <p class="note" id="batchNote"></p>
     </div>
   </div>
 </div>

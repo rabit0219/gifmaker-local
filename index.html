@@ -149,6 +149,21 @@ select:focus { outline: none; border-color: #4c8dff; }
 .done-file b { color: #e6e8ec; }
 .done-file .ok { color: #4ade80; margin-right: 5px; }
 .err { color: #ff6b6b; font-size: 12.5px; margin-top: 10px; }
+#segList { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#segList .chip { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+#segList .chip button {
+  background: none; border: 0; color: #a8b0bd; font: inherit; cursor: pointer;
+  padding: 6px 8px; margin: -6px -8px -6px 0;
+}
+.batch-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 0;
+  border-bottom: 1px solid #262a33; font-size: 13px; color: #a8b0bd;
+}
+.batch-row img { height: 56px; max-width: 90px; object-fit: contain; border-radius: 4px; background: #000; flex: 0 0 auto; }
+.batch-row .bn { flex: 1; min-width: 0; word-break: break-all; }
+.batch-row .bn b { color: #e6e8ec; display: block; }
+.batch-row .btn { flex: 0 0 auto; }
+.locked { pointer-events: none; opacity: .55; }
 </style>
 </head>
 <body>
@@ -168,7 +183,7 @@ select:focus { outline: none; border-color: #4c8dff; }
   </div>
 
   <div id="editor" hidden>
-    <div class="card">
+    <div class="card" id="cardTrim">
       <h2>1. 구간 &amp; 크롭</h2>
       <div class="vid-box">
         <div id="stage">
@@ -192,9 +207,11 @@ select:focus { outline: none; border-color: #4c8dff; }
         <span>길이 <b id="lDur">0.00s</b></span>
         <span>끝 <b id="lEnd">0.00s</b></span>
       </div>
-      <div style="margin-top:10px">
-        <button class="btn ghost wide" id="btnSegPlay">구간 미리보기</button>
+      <div style="margin-top:10px" class="row">
+        <button class="btn ghost" id="btnSegPlay">구간 미리보기</button>
+        <button class="btn ghost" id="btnSegAdd">구간 담기</button>
       </div>
+      <div id="segList" hidden></div>
 
       <div style="margin-top:16px">
         <label class="f"><span>크롭 비율</span>
@@ -218,7 +235,7 @@ select:focus { outline: none; border-color: #4c8dff; }
 
     <div class="card">
       <h2>2. 설정</h2>
-      <div class="grid">
+      <div class="grid" id="setGrid">
         <label class="f"><span>모드</span>
           <div class="seg" id="segMode">
             <button data-v="normal" class="on">일반</button>
@@ -287,6 +304,13 @@ select:focus { outline: none; border-color: #4c8dff; }
         <button class="btn" id="btnMake" style="flex:3">움짤 만들기</button>
         <button class="btn ghost" id="btnCancel" style="flex:1;min-width:100px" hidden>취소</button>
       </div>
+      <div id="batchBox" hidden style="margin-top:10px">
+        <div class="row">
+          <button class="btn ghost" id="btnBatchWebp">담은 구간 WebP로 한번에 만들기</button>
+          <button class="btn ghost" id="btnBatchGif">GIF로 한번에 만들기</button>
+        </div>
+        <p class="note" style="margin-top:8px">담은 구간마다 움짤을 하나씩 만듭니다. 구간과 크롭은 담을 때의 값을, 배속·크기·fps 같은 설정은 지금 값을 씁니다.</p>
+      </div>
       <div class="err" id="err" hidden></div>
     </div>
 
@@ -338,6 +362,17 @@ select:focus { outline: none; border-color: #4c8dff; }
       </div>
 
       <p class="note" id="outNote"></p>
+    </div>
+
+    <div class="card" id="batchCard" hidden>
+      <h2>3. 일괄 결과</h2>
+      <div id="batchList"></div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn" id="btnBatchAttach" hidden>모두 게시물에 첨부</button>
+        <button class="btn" id="btnBatchShare" hidden>모두 앨범에 저장 · 공유</button>
+        <button class="btn ghost" id="btnBatchDl">모두 파일로 저장</button>
+      </div>
+      <p class="note" id="batchNote"></p>
     </div>
   </div>
 </div>
@@ -1356,8 +1391,12 @@ $('btnSaveAs').addEventListener('click', function () {
 });
 function setBusy(on) {
   st.busy = on;
-  $('btnMake').disabled = on;
-  $('btnSegPlay').disabled = on;
+  var d = on || !!st.batching;       // 일괄 만들기 중에는 추출과 인코딩 사이에도 잠근다
+  $('btnMake').disabled = d;
+  $('btnSegPlay').disabled = d;
+  $('btnSegAdd').disabled = d;
+  $('btnBatchWebp').disabled = d || !WEBP_OK;
+  $('btnBatchGif').disabled = d;
   $('btnGif').disabled = on;
   $('btnVid').disabled = on;
   $('btnWebp').disabled = on || !WEBP_OK;
@@ -1392,6 +1431,7 @@ $('file').addEventListener('change', function (e) {
 });
 
 function openFile(f) {
+  if (st.batching) return;
   if (f.type.indexOf('video') !== 0 && !/\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(f.name)) {
     showErr('동영상 파일이 아닙니다.'); return;
   }
@@ -1408,6 +1448,7 @@ function openFile(f) {
   st.name = f.name.replace(/\.[^.]+$/, '');
   st.size = f.size;
   st.clipNo = 1; st.clipSaved = false;
+  st.segs = []; renderSegs(); clearBatch();
   video.src = st.url;
   video.load();
 }
@@ -1868,7 +1909,10 @@ async function make() {
   showErr('');
   /* 앞 움짤을 파일로 낸 뒤에 다시 만들면 새 움짤이므로 파일명 번호를 올린다.
      저장 없이 다시 만든 것은 같은 움짤을 고친 것으로 보고 번호를 유지한다. */
-  if (st.clipSaved) { st.clipNo = (st.clipNo || 1) + 1; st.clipSaved = false; }
+  if (!st.batching) {
+    if (st.clipSaved) { st.clipNo = (st.clipNo || 1) + 1; st.clipSaved = false; }
+    clearBatch();
+  }
   var btn = $('btnMake');
   /* 추출 중에는 저장을 막는다. 이전 결과가 화면에 남아 있으면 저장 버튼을
      누를 수 있고, 그러면 절반만 채워진 프레임으로 인코딩된다. */
@@ -1957,12 +2001,15 @@ async function make() {
   } else if (cancelFlag) {
     showErr('추출을 취소했습니다. 지금까지 모은 ' + st.frames.length + '장으로 만들 수 있습니다.');
   }
+  if (st.batching) return;
   $('resultCard').hidden = false;
   startPreview();
   $('resultCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function setProg(id, ratio, txt) {
+  /* 일괄 만들기 중에는 결과 카드가 숨겨져 있어서 인코딩 진행도 위쪽 막대에 보여준다 */
+  if (st.batching) { id = 'prog'; txt = st.batchTag + txt; }
   $(id === 'prog' ? 'progBar' : 'progBar2').style.width = (ratio * 100).toFixed(1) + '%';
   $(id === 'prog' ? 'progTxt' : 'progTxt2').textContent = txt;
 }
@@ -2303,13 +2350,16 @@ async function exportWebp() {
     st.cache[key] = wblob;
     st.sizes.WEBP = wblob.size;
     $('prog2').hidden = true;
-    renderChips();
-    var pct = Math.round(saved / (st.w * st.h * seq.length) * 100);
-    $('outNote').textContent = 'WebP ' + fmtB(wblob.size) + ' ' + doneWord() + '.' +
-      (pct > 0 ? ' 바뀐 영역만 인코딩해 픽셀 ' + pct + '%를 덜 담았습니다.' : '') +
-      (st.sizes.GIF ? ' 같은 움짤 GIF는 ' + fmtB(st.sizes.GIF) + '였습니다.' : '') +
-      saveHint();
-    offerResult(wblob, outName('webp'));
+    if (st.batching) { st.batchBlob = wblob; }
+    else {
+      renderChips();
+      var pct = Math.round(saved / (st.w * st.h * seq.length) * 100);
+      $('outNote').textContent = 'WebP ' + fmtB(wblob.size) + ' ' + doneWord() + '.' +
+        (pct > 0 ? ' 바뀐 영역만 인코딩해 픽셀 ' + pct + '%를 덜 담았습니다.' : '') +
+        (st.sizes.GIF ? ' 같은 움짤 GIF는 ' + fmtB(st.sizes.GIF) + '였습니다.' : '') +
+        saveHint();
+      offerResult(wblob, outName('webp'));
+    }
   } catch (e) {
     $('prog2').hidden = true;
     showErr('WebP 인코딩 실패: ' + (e && e.message ? e.message : e));
@@ -2363,20 +2413,25 @@ async function exportGif() {
     var blob = new Blob([bytes], { type: 'image/gif' });
     st.cache[key] = blob;
     $('prog2').hidden = true;
-    st.sizes.GIF = blob.size; renderChips();
-    $('outNote').textContent = 'GIF ' + fmtB(blob.size) +
-      ' ' + doneWord() + '. 용량이 크면 가로 크기 · fps · 색상 수를 낮춰 보세요.' + saveHint();
-    offerResult(blob, outName('gif'));
+    st.sizes.GIF = blob.size;
+    if (st.batching) { st.batchBlob = blob; }
+    else {
+      renderChips();
+      $('outNote').textContent = 'GIF ' + fmtB(blob.size) +
+        ' ' + doneWord() + '. 용량이 크면 가로 크기 · fps · 색상 수를 낮춰 보세요.' + saveHint();
+      offerResult(blob, outName('gif'));
+    }
   } catch (e) {
     $('prog2').hidden = true;
     showErr('GIF 인코딩 실패: ' + (e && e.message ? e.message : e));
   }
   b1.disabled = b2.disabled = false;
 }
-function outName(ext) {
+function outName(ext, forceNo) {
   var sp = $('selSpeed').value;
+  var no = forceNo || (st.clipNo > 1 ? st.clipNo : 0);
   return st.name +
-    (st.clipNo > 1 ? '_' + (st.clipNo < 10 ? '0' : '') + st.clipNo : '') +
+    (no ? '_' + (no < 10 ? '0' : '') + no : '') +
     (st.cropMode !== 'off' ? '_crop' : '') +
     (sp !== '1' ? '_' + sp + 'x' : '') +
     (st.mode === 'boomerang' ? '_boomerang' : '') + '.' + ext;
@@ -2500,6 +2555,7 @@ if (opts.compact) $('appHead').hidden = true;
 /* ---------- 같은 영상으로 하나 더 ---------- */
 function clearResult() {
   stopPreview();
+  clearBatch();
   clearFrameCache();
   st.frames = []; st.cache = {}; lastOut = null;
   $('outActions').hidden = true;
@@ -2508,10 +2564,153 @@ function clearResult() {
   showErr('');
 }
 $('btnNext').addEventListener('click', function () {
-  if (st.busy) return;
+  if (st.busy || st.batching) return;
   clearResult();
   $('editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
+
+/* ================= 일괄 만들기 =================
+   구간을 여러 개 담아 두고 구간마다 움짤을 하나씩 만든다. 한 구간씩
+   추출 -> 인코딩 -> 프레임 폐기 순서라 메모리에는 결과 파일만 쌓인다. */
+st.segs = [];
+var batchOut = [], batchUrls = [];
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function renderSegs() {
+  var n = st.segs.length;
+  $('segList').hidden = !n;
+  $('batchBox').hidden = !n;
+  $('segList').innerHTML = st.segs.map(function (s, i) {
+    return '<span class="chip"><b>' + (i + 1) + '</b> ' + fmtT(s.start) + ' ~ ' + fmtT(s.end) +
+      (s.cropMode !== 'off' ? ' · 크롭' : '') +
+      '<button type="button" data-del="' + i + '" aria-label="' + (i + 1) + '번 구간 빼기">✕</button></span>';
+  }).join('');
+  $('btnBatchWebp').textContent = '담은 구간 ' + n + '개 WebP로 한번에 만들기';
+}
+$('btnSegAdd').addEventListener('click', function () {
+  if (st.busy || st.batching || !st.dur) return;
+  st.segs.push({
+    start: st.start, end: st.end, cropMode: st.cropMode,
+    crop: { x: st.crop.x, y: st.crop.y, w: st.crop.w, h: st.crop.h }
+  });
+  renderSegs();
+});
+$('segList').addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('button[data-del]') : null;
+  if (!b || st.batching) return;
+  st.segs.splice(+b.getAttribute('data-del'), 1);
+  renderSegs();
+});
+
+function clearBatch() {
+  batchUrls.forEach(function (u) { URL.revokeObjectURL(u); });
+  batchUrls = []; batchOut = [];
+  $('batchCard').hidden = true;
+  $('batchList').innerHTML = '';
+  $('batchNote').textContent = '';
+}
+function renderBatch(notes) {
+  batchUrls.forEach(function (u) { URL.revokeObjectURL(u); });
+  batchUrls = batchOut.map(function (o) { return URL.createObjectURL(o.blob); });
+  var total = 0;
+  $('batchList').innerHTML = batchOut.map(function (o, i) {
+    total += o.blob.size;
+    return '<div class="batch-row"><img alt="" src="' + batchUrls[i] + '">' +
+      '<span class="bn"><b>' + escapeHtml(o.name) + '</b>' + fmtB(o.blob.size) + '</span>' +
+      '<button type="button" class="btn ghost tiny" data-one="' + i + '">저장</button></div>';
+  }).join('');
+  $('btnBatchAttach').hidden = !onAttach;
+  $('btnBatchShare').hidden = !!onAttach || !SHARE_FILES;
+  $('btnBatchDl').className = (onAttach || SHARE_FILES) ? 'btn ghost' : 'btn';
+  $('batchNote').textContent = batchOut.length + '개, 합계 ' + fmtB(total) + '.' +
+    (notes && notes.length ? ' ' + notes.join(' ') : '');
+  $('batchCard').hidden = false;
+}
+function shareFiles(list) {
+  var files;
+  try {
+    files = list.map(function (o) { return new File([o.blob], o.name, { type: o.blob.type }); });
+  } catch (e) { showErr('파일을 만들지 못했습니다: ' + e.message); return; }
+  if (navigator.canShare && !navigator.canShare({ files: files })) {
+    showErr('이 기기는 ' + files.length + '개를 한 번에 공유하지 못합니다. 줄마다 있는 [저장]을 눌러 주세요.');
+    return;
+  }
+  navigator.share({ files: files }).catch(function (e) {
+    if (e && e.name === 'AbortError') return;
+    showErr('공유하지 못했습니다: ' + (e && e.message ? e.message : e));
+  });
+}
+$('batchList').addEventListener('click', function (e) {
+  var b = e.target.closest ? e.target.closest('button[data-one]') : null;
+  var o = b ? batchOut[+b.getAttribute('data-one')] : null;
+  if (!o) return;
+  if (SHARE_FILES) shareFiles([o]); else download(o.blob, o.name);
+});
+$('btnBatchShare').addEventListener('click', function () { if (batchOut.length) shareFiles(batchOut); });
+$('btnBatchDl').addEventListener('click', function () {
+  /* 한꺼번에 누르면 브라우저가 뒤쪽 내려받기를 막아서 간격을 둔다 */
+  batchOut.forEach(function (o, i) { setTimeout(function () { download(o.blob, o.name); }, i * 500); });
+});
+$('btnBatchAttach').addEventListener('click', function () {
+  if (!batchOut.length || !onAttach) return;
+  onAttach(batchOut.map(function (o) { return { blob: o.blob, name: o.name, mime: o.blob.type }; }));
+});
+
+function lockEditor(on) {
+  $('cardTrim').classList.toggle('locked', on);
+  $('setGrid').classList.toggle('locked', on);
+}
+$('btnBatchWebp').addEventListener('click', function () { runBatch('webp'); });
+$('btnBatchGif').addEventListener('click', function () { runBatch('gif'); });
+
+async function runBatch(fmt) {
+  if (st.busy || st.batching || !st.segs.length) return;
+  if (fmt === 'webp' && !WEBP_OK) { showErr('이 브라우저는 WebP 인코딩을 지원하지 않습니다.'); return; }
+  stopSeg(true);
+  clearResult();
+  var keep = { start: st.start, end: st.end, cropMode: st.cropMode, crop: st.crop };
+  var segs = st.segs.slice(), n = segs.length, out = [], notes = [], failed = [], stopped = false;
+  st.batching = true;
+  lockEditor(true);
+  try {
+    for (var i = 0; i < n; i++) {
+      var s = segs[i];
+      st.start = s.start; st.end = s.end; st.cropMode = s.cropMode;
+      st.crop = { x: s.crop.x, y: s.crop.y, w: s.crop.w, h: s.crop.h };
+      st.batchTag = '[' + (i + 1) + '/' + n + '] ';
+      await make();
+      if (cancelFlag) { stopped = true; break; }
+      if (!st.frames.length) { failed.push(i + 1); continue; }
+      if (st.truncated) notes.push((i + 1) + '번은 메모리 예산이 차서 구간 앞부분만 담았습니다.');
+      $('prog').hidden = false;
+      st.batchBlob = null;
+      if (fmt === 'webp') await exportWebp(); else await exportGif();
+      if (st.batchBlob) out.push({ blob: st.batchBlob, name: outName(fmt, i + 1) });
+      else failed.push(i + 1);
+      st.batchBlob = null;
+      clearFrameCache();
+      st.frames = []; st.cache = {};
+    }
+  } catch (e) {
+    failed.push('오류: ' + (e && e.message ? e.message : e));
+  }
+  clearFrameCache();
+  st.frames = []; st.cache = {};
+  st.start = keep.start; st.end = keep.end; st.cropMode = keep.cropMode; st.crop = keep.crop;
+  st.batching = false;
+  lockEditor(false);
+  setBusy(false);
+  $('prog').hidden = true;
+  $('btnCancel').hidden = true;
+  renderTrim(); renderCrop(); seek(st.start);
+
+  if (stopped) showErr('일괄 만들기를 취소했습니다. ' + out.length + '개까지 만들었습니다.');
+  else if (failed.length) showErr('만들지 못한 구간: ' + failed.join(', '));
+  else showErr('');
+  if (!out.length) return;
+  batchOut = out;
+  renderBatch(notes);
+  $('batchCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
 
 /* 호스트(갤러리)가 결과를 직접 받아쓰는 모드 */
 $('btnAttach').addEventListener('click', function () {
@@ -2524,8 +2723,10 @@ return {
   /* 불러온 영상과 구간·설정은 남긴다. 같은 영상에서 움짤을 이어서 만들 때
      매번 파일을 다시 고르지 않게 하기 위해서다. */
   reset: function () {
+    if (st.batching) return;
     stopSeg(true);
     clearResult();
+    st.segs = []; renderSegs();
     if (!st.url) $('editor').hidden = true;
   },
   stopPreview: function () { stopPreview(); stopSeg(true); }
